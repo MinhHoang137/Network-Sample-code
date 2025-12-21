@@ -9,6 +9,10 @@
 #include <stdlib.h>
 #include <signal.h>
 
+// signal dùng để thông báo từ tiến trình con về tiến trình cha
+// sigrtmin là tín hiệu thời gian thực đầu tiên, có giá trị lớn hơn hoặc bằng SIGUSR2
+// tín hiệu thời gian thực là tín hiệu có thể xếp hàng đợi, không bị bỏ qua
+// khi nhiều tín hiệu cùng loại được gửi đến, chúng sẽ được xử lý theo thứ tự
 #define MY_SIGNAL SIGRTMIN + 1
 
 typedef struct sockaddr SOCKADDR;
@@ -20,16 +24,21 @@ int parentPID = 0;
 
 void sig_handler(int sig)
 {
+    // sigint -> ctrl+c
     if (sig == SIGINT)
     {
         printf("Ctrl+C!\n");
         close(s);
         exit(0);
     }
+
+    // sigchld -> tiến trình con kết thúc
     if (sig == SIGCHLD)
     {
         printf("A child process has been terminated!\n");
     }
+
+    // tín hiệu từ tiến trình con, có dữ liệu kèm theo
     if (sig == MY_SIGNAL)
     {
         printf("A signal from a child process\n");
@@ -57,6 +66,8 @@ void sig_handler(int sig)
 int main()
 {
     parentPID = getpid();
+
+    // đăng ký xử lý tín hiệu
     signal(SIGINT, sig_handler);
     signal(SIGCHLD, sig_handler);
     signal(MY_SIGNAL, sig_handler);
@@ -88,16 +99,17 @@ int main()
                     if (received > 0)
                     {
                         printf("Child: received %d bytes: %s\n", received, buffer);
+                        // tạo socket tạm thời để gửi dữ liệu về tiến trình cha
                         int tmp1 = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
                         SOCKADDR_IN tmpAddr;
                         tmpAddr.sin_family = AF_INET;
                         tmpAddr.sin_port = htons(9999);
-                        tmpAddr.sin_addr.s_addr = 0;
+                        tmpAddr.sin_addr.s_addr = 0; // lắng nghe trên tất cả các địa chỉ IP
                         if (bind(tmp1, (SOCKADDR*)&tmpAddr, sizeof(tmpAddr)) == 0)
                         {
                             listen(tmp1, 10); 
-
-                            union sigval v;                
+                            // gửi tín hiệu đến tiến trình cha     
+                            union sigval v;   
                             sigqueue(parentPID, MY_SIGNAL, v);
 
                             int tmpLen = sizeof(SOCKADDR);

@@ -13,10 +13,13 @@ typedef struct sockaddr_in SOCKADDR_IN;
 
 int main()
 {
+    // khởi tạo socket máy chủ
     int s = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     SOCKADDR_IN saddr;
     saddr.sin_family = AF_INET;
     saddr.sin_port = htons(8888);
+
+    // lắng nghe trên tất cả các địa chỉ IP
     saddr.sin_addr.s_addr = inet_addr("0.0.0.0");
     if (bind(s, (SOCKADDR*)&saddr, sizeof(SOCKADDR)) == 0)
     {
@@ -28,8 +31,14 @@ int main()
             printf("Parent: waiting for connection!\n");
             int d = accept(s, (SOCKADDR*)&caddr, &clen);
             printf("Parent: one more client connected!\n");
-            if (fork() == 0)
+            // tạo tiến trình con để xử lý kết nối
+            // bản chất đa tiến trình là tạo ra nhiều bản sao của tiến trình cha
+            if (fork() == 0) // fork != 0 là tiến trình cha
             {
+                // tiến trình con
+                // đóng socket máy chủ để tránh rò rỉ tài nguyên
+                // vì tiến trình con không sử dụng socket này
+                // s trong tiến trình cha vẫn mở
                 close(s);
                 while (0 == 0)
                 {
@@ -45,6 +54,8 @@ int main()
                     }
                 }
             }
+            // đóng client socket trong tiến trình cha vì
+            // tiến trình cha không sử dụng socket này
             close(d);
         }
     }else

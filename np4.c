@@ -38,6 +38,9 @@ int main(int argc, char** argv)
                 }
                 tmp = tmp->ai_next;
             }
+
+            //void freeaddrinfo(struct addrinfo *ai);
+            // Giải phóng bộ nhớ đã cấp phát cho danh sách địa chỉ
             freeaddrinfo(result);   
 
             if (tmp != NULL)

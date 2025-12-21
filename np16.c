@@ -42,6 +42,7 @@ int main()
 
     for (int i = 0;i < N;i++)
     {
+        // chờ thread kết thúc
         pthread_join(tids[i], NULL);
     }
     free(tids);

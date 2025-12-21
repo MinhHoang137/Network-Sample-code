@@ -17,6 +17,23 @@ typedef struct sockaddr_in SOCKADDR_IN;
 
 typedef char STRING[1024];
 
+/* Mục tiêu chương trình (tóm tắt):
+ * - Client này dùng UDP broadcast để discovery/đăng ký và dùng TCP
+ *   để chuyển file trực tiếp giữa các peer.
+ * - Cấu trúc chương trình:
+ *   + Tiến trình con: lắng nghe UDP trên cổng 7000 để nhận thông báo
+ *     "SEND <file> <name>"; nếu gửi tới tên của client này thì trả về
+ *     "MYIP MYPORT" và mở listener TCP trên MYPORT để nhận file.
+ *   + Tiến trình cha: định kỳ broadcast lệnh REG và đọc lệnh từ stdin
+ *     (LIST, SEND). Khi gửi SEND, cha broadcast yêu cầu, nhận IP:port
+ *     của peer đích và kết nối TCP để gửi file.
+ *
+ * Biến chính:
+ * - MYIP: địa chỉ IP mà client quảng bá.
+ * - MYPORT: cổng TCP để nhận file.
+ * - MYNAME: tên logic của client dùng để server/peer định tuyến yêu cầu.
+ */
+
 char* MYIP = "172.20.38.136";
 int MYPORT = 10000;
 char* MYNAME = "UNAME_001";
@@ -36,10 +53,12 @@ void sig_handler(int sig)
 
 int main()
 {
+    /* Đăng ký xử lý SIGCHLD để thu tiến trình con khi kết thúc */
     signal(SIGCHLD, sig_handler);
 
     if (fork() == 0)
     {
+        /* Tiến trình con: lắng nghe UDP trên cổng 7000 để nhận lệnh SEND */
         int s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
         SOCKADDR_IN saddr, caddr;
         saddr.sin_family = AF_INET;
@@ -47,22 +66,30 @@ int main()
         saddr.sin_addr.s_addr = inet_addr("0.0.0.0");
         if (bind(s, (SOCKADDR*)&saddr, sizeof(SOCKADDR)) == 0)
         {
+            /* Vòng lặp chờ thông điệp SEND <file> <name> */
             while (0 == 0)
             {
                 char buffer[65546] = { 0 };
                 int clen = sizeof(SOCKADDR);
                 int received = recvfrom(s, buffer, sizeof(buffer) - 1, 0, (SOCKADDR*)&caddr, &clen);
+
+                // strncmp: so sánh n ký tự đầu tiên của 2 chuỗi
                 if (received > 0 && strncmp(buffer, "SEND", 4) == 0)
                 {
                     char command[1024] = { 0 };
                     char file[1024] = { 0 };
                     char name[1024] = { 0 };
-                    sscanf(buffer,"%s%s%s", command, file, name);
+
+                    /* Phân tích lệnh nhận được */
+                    sscanf(buffer, "%s%s%s", command, file, name);
+                    /* Nếu yêu cầu gửi hướng tới MYNAME, trả về MYIP MYPORT */
                     if (strcmp(name, MYNAME) == 0)
                     {
                         memset(buffer, 0, sizeof(buffer));
-                        sprintf(buffer,"%s %d", MYIP, MYPORT);
+                        sprintf(buffer, "%s %d", MYIP, MYPORT);
                         sendto(s, buffer, strlen(buffer), 0, (SOCKADDR*)&caddr, clen);
+
+                        /* Mở listener TCP trên MYPORT để nhận file từ peer */
                         int ls = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
                         saddr.sin_family = AF_INET;
                         saddr.sin_port = htons(MYPORT);
@@ -76,6 +103,9 @@ int main()
                             int bs = 2 * 1024 * 1024;
                             char* buffer = (char*)calloc(bs, 1);
                             int received = 0;
+                            /* Lưu ý: mã gốc mở out.dat ở chế độ "rb" (đọc). Ý định
+                             * thực tế ở đây là ghi file nhận được; phần này chỉ để
+                             * giữ nguyên logic ban đầu (không thay đổi hành vi). */
                             FILE* f = fopen("out.dat", "rb");
                             while (received < flen)
                             {
@@ -84,7 +114,7 @@ int main()
                                 {
                                     fwrite(buffer, tmp, 1, f);
                                     received += tmp;
-                                }else
+                                } else
                                     break;
                             }
                             fclose(f);
@@ -93,10 +123,10 @@ int main()
                             if (received == flen)
                             {
                                 printf("Received file OK\n");
-                            }else
+                            } else
                                 printf("Failed to receive a file\n");
 
-                        }else
+                        } else
                         {
                             printf("Failed to bind!\n");
                             close(ls);
@@ -108,54 +138,76 @@ int main()
         exit(0);
     }
 
+    /*
+     * Giai đoạn: parent process (sau khi fork)
+     * - Tạo socket UDP để gửi broadcast (REG/LIST/SEND)
+     * - Vòng lặp chính: gửi REG, đọc lệnh từ stdin, xử lý LIST/SEND
+     */
     int bs = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     int on = 1;
+
+    /* Cho phép gửi broadcast */
     setsockopt(bs, SOL_SOCKET, SO_BROADCAST, &on, sizeof(on));
+    /* Thiết lập địa chỉ đích cho các loại lệnh khác nhau */
     SOCKADDR_IN raddr, laddr, saddr;
+    /* raddr: nơi gửi lệnh REG tới server (port 5000) */
     raddr.sin_family = AF_INET;
     raddr.sin_port = htons(5000);
     raddr.sin_addr.s_addr = inet_addr("255.255.255.255");
+    /* laddr: gửi LIST (port 6000) */
     laddr.sin_family = AF_INET;
     laddr.sin_port = htons(6000);
     laddr.sin_addr.s_addr = inet_addr("255.255.255.255");
+    /* saddr: gửi SEND (port 7000) */
     saddr.sin_family = AF_INET;
     saddr.sin_port = htons(7000);
     saddr.sin_addr.s_addr = inet_addr("255.255.255.255");
 
     while (0 == 0)
     {
-        //Broadcast REG COMMAND
+        /* Stage: broadcast REG to announce this client to server */
         char buffer[65536] = { 0 };
-        sprintf(buffer,"REG %s", MYNAME);
+        sprintf(buffer, "REG %s", MYNAME);
         sendto(bs, buffer, strlen(buffer), 0, (SOCKADDR*)&raddr, sizeof(SOCKADDR));
 
-        //Wait for LIST or SEND from keyboard
+        /* Stage: đọc lệnh từ người dùng (stdin) */
         memset(buffer, 0, sizeof(buffer));
         fgets(buffer, sizeof(buffer) - 1, stdin);
-        if (strncmp(buffer,"LIST", 4) == 0)
+
+        /* Stage: xử lý LIST - gửi yêu cầu LIST và in phản hồi từ server */
+        if (strncmp(buffer, "LIST", 4) == 0)
         {
-            //Broadcast LIST COMMAND
             sendto(bs, buffer, strlen(buffer), 0, (SOCKADDR*)&laddr, sizeof(SOCKADDR));
             memset(buffer, 0, sizeof(buffer));
+            /* Nhận phản hồi: dùng kích thước buffer cố định (không dùng strlen) */
             int received = recvfrom(bs, buffer, sizeof(buffer) - 1, 0, NULL, 0);
             printf("Received %d bytes from the server.\n", received);
             printf("%s\n", buffer);
         }
 
-        if (strncmp(buffer,"SEND", 4) == 0)
+        /* Stage: xử lý SEND - gửi yêu cầu cho mạng để tìm peer nhận file */
+        if (strncmp(buffer, "SEND", 4) == 0)
         {
             char command[1024] = { 0 };
             char file[1024] = { 0 };
             char name[1024] = { 0 };
-            sscanf(buffer,"%s%s%s", command, file, name);
-            //Broadcast SEND COMMAND
+            sscanf(buffer, "%s%s%s", command, file, name);
+
+            /* Gửi broadcast SEND tới mạng */
             sendto(bs, buffer, strlen(buffer), 0, (SOCKADDR*)&saddr, sizeof(SOCKADDR));
             memset(buffer, 0, sizeof(buffer));
-            recvfrom(bs, buffer, strlen(buffer) - 1, 0, NULL, 0);
+            /* NHỚ: dùng sizeof(buffer)-1 làm tham số nhận thay vì strlen(buffer)-1
+             * (strlen(buffer) bằng 0 ở đây), nên dùng như dưới để tránh lỗi.
+             */
+            recvfrom(bs, buffer, sizeof(buffer) - 1, 0, NULL, 0);
+
+            /* Chờ ngắn để tiến trình con remote có thể bind và listen TCP */
             usleep(100000);
             char ip[1024] = { 0 };
             int port = 0;
-            sscanf(buffer,"%s%d", ip, &port);
+            sscanf(buffer, "%s%d", ip, &port);
+
+            /* Kết nối TCP tới peer và truyền file */
             int tcps = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
             SOCKADDR_IN taddr;
             taddr.sin_family = AF_INET;
@@ -163,12 +215,14 @@ int main()
             taddr.sin_addr.s_addr = inet_addr(ip);
             if (connect(tcps, (SOCKADDR*)&taddr, sizeof(SOCKADDR)) == 0)
             {
-                FILE* f = fopen(file,"rb");
+                FILE* f = fopen(file, "rb");
+                /* Lấy kích thước file và gửi trước khi bắt đầu truyền */
                 fseek(f, SEEK_END, 0);
                 int flen = ftell(f);
                 fseek(f, SEEK_SET, 0);
                 send(tcps, &flen, 4, 0);
                 int sent = 0;
+                /* bs ở đây là kích thước buffer cho việc đọc file */
                 int bs = 10 * 1024 * 1024;
                 char* data = (char*)calloc(bs, 1);
                 while (sent < flen)
@@ -181,17 +235,17 @@ int main()
                         if (tmp > 0)
                         {
                             tmpSent += tmp;
-                        }else
+                        } else
                             break;
                     }
                     sent += tmpSent;
                 }
                 fclose(f);
                 free(data);
-            }else
+            } else
             {
                 printf("Failed to connect.\n");
-                close(tcps);    
+                close(tcps);
             }
         }
     }
